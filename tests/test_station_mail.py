@@ -37,6 +37,9 @@ def event(station='windows', issue=7, kind='started', head='b' * 40, branch='fea
 
 class Fixture(unittest.TestCase):
     def setUp(self):
+        # Run hermetically: a station or identity set in the developer's environment must not leak in.
+        saved = {name: os.environ.pop(name) for name in list(os.environ) if name.startswith('STATION_MAIL_')}
+        self.addCleanup(os.environ.update, saved)
         self.temporary = tempfile.TemporaryDirectory(prefix='station-mail-tests-')
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name)
@@ -880,11 +883,32 @@ class StationsSharingOneClone(Fixture):
 
     def test_doctor_warns_about_a_clone_wide_station(self):
         code, out = self.cli(self.root, 'doctor')
-        self.assertIn('only this station watches here', out, 'a single-station clone is not warned')
+        self.assertIn('only this station and agent use this clone', out, 'a single-station clone is not warned')
         mail.write_state(self.transport, 'mac', {'last_seen': {}})
         code, out = self.cli(self.root, 'doctor')
         self.assertIn('stations mac also watch from this clone', out)
         self.assertEqual(0, code, 'the warning is advisory')
+
+    def test_doctor_warns_when_two_agents_send_as_one_clone_wide_station(self):
+        mail.send(self.transport, event(agent='codex'))
+        with unittest.mock.patch.dict(os.environ, {'STATION_MAIL_AGENT': 'codex'}):
+            code, out = self.cli(self.root, 'doctor')
+        self.assertIn('only this station and agent use this clone', out, 'one agent per station is fine')
+        mail.send(self.transport, event(agent='claude', issue=8))
+        with unittest.mock.patch.dict(os.environ, {'STATION_MAIL_AGENT': 'codex'}):
+            code, out = self.cli(self.root, 'doctor')
+        self.assertIn('agents claude, codex all send as `windows`', out)
+        self.assertIn('git config --local --unset stations.station', out)
+        self.assertEqual(0, code, 'the warning is advisory')
+        with unittest.mock.patch.dict(os.environ, {'STATION_MAIL_STATION': 'windows', 'STATION_MAIL_AGENT': 'codex'}):
+            code, out = self.cli(self.root, 'doctor')
+        self.assertNotIn('all send as', out, 'a station set per session is not clone-wide')
+
+    def test_doctor_warns_when_another_agent_inherited_the_station(self):
+        mail.send(self.transport, event(agent='claude'))
+        with unittest.mock.patch.dict(os.environ, {'STATION_MAIL_AGENT': 'codex'}):
+            code, out = self.cli(self.root, 'doctor')
+        self.assertIn('agents claude, codex all send as `windows`', out)
         self.cli(self.root, 'join', '--station', 'windows', '--worktree')
         code, out = self.cli(self.root, 'doctor')
         self.assertIn('windows (from worktree)', out)
