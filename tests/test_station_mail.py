@@ -888,6 +888,9 @@ class StationsSharingOneClone(Fixture):
         code, out = self.cli(self.root, 'doctor')
         self.assertIn('stations mac also watch from this clone', out)
         self.assertEqual(0, code, 'the warning is advisory')
+        self.cli(self.root, 'join', '--station', 'windows', '--worktree')
+        code, out = self.cli(self.root, 'doctor')
+        self.assertIn('windows (from worktree)', out)
 
     def test_doctor_warns_when_two_agents_send_as_one_clone_wide_station(self):
         mail.send(self.transport, event(agent='codex'))
@@ -909,9 +912,6 @@ class StationsSharingOneClone(Fixture):
         with unittest.mock.patch.dict(os.environ, {'STATION_MAIL_AGENT': 'codex'}):
             code, out = self.cli(self.root, 'doctor')
         self.assertIn('agents claude, codex all send as `windows`', out)
-        self.cli(self.root, 'join', '--station', 'windows', '--worktree')
-        code, out = self.cli(self.root, 'doctor')
-        self.assertIn('windows (from worktree)', out)
 
 
 class PingPong(Fixture):

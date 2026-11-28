@@ -1026,7 +1026,9 @@ SENDER = re.compile(r'station-mail\(([^/@()]+)/([^/@()]+)@([^()]+)\):')
 
 def recent_agents(transport, station, ref, depth=300):
     """Agents that recently sent mail as `station`, read from the mailbox's commit subjects."""
-    log = git(transport.root, 'log', f'-{depth}', '--format=%s', ref, '--', MESSAGES, check=False)
+    # Only this station's commits count toward the window, so other stations' traffic can't push it out.
+    log = git(transport.root, 'log', f'-{depth}', '--format=%s', '--fixed-strings', f'--grep=@{station}):', ref,
+              '--', MESSAGES, check=False)
     found = set()
     for line in log.stdout.splitlines():
         match = SENDER.match(line)
@@ -1066,7 +1068,9 @@ def doctor(transport):
                         if path.stem != f'state-{me}')
         agents = recent_agents(transport, me, transport.ref()) if tip else set()
         mine = os.environ.get('STATION_MAIL_AGENT')
-        mixed = sorted(agents | {mine}) if mine and agents - {mine} else sorted(agents) if len(agents) > 1 else []
+        if mine:
+            agents = agents | {mine}  # this session is about to send as this station too
+        mixed = sorted(agents) if len(agents) > 1 else []
         problems = []
         if others:
             problems.append(f'stations {", ".join(others)} also watch from this clone')
