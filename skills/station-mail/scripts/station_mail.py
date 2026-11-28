@@ -1021,6 +1021,22 @@ def set_paused(transport, paused, reason, actor_label, station, quote):
 # ------------------------------------------------------------------------ doctor
 
 
+SENDER = re.compile(r'station-mail\(([^/@()]+)/([^/@()]+)@([^()]+)\):')
+
+
+def recent_agents(transport, station, ref, depth=300):
+    """Agents that recently sent mail as `station`, read from the mailbox's commit subjects."""
+    # Only this station's commits count toward the window, so other stations' traffic can't push it out.
+    log = git(transport.root, 'log', f'-{depth}', '--format=%s', '--fixed-strings', f'--grep=@{station}):', ref,
+              '--', MESSAGES, check=False)
+    found = set()
+    for line in log.stdout.splitlines():
+        match = SENDER.match(line)
+        if match and match.group(3) == station:
+            found.add(match.group(2))
+    return found
+
+
 def doctor(transport):
     checks = []
 
@@ -1043,12 +1059,28 @@ def doctor(transport):
     me = transport.station()
     source = transport.station_source()
     check('this session has a station', me, f'{me} (from {source})' if me else 'run join --station NAME')
-    state_dir = transport.common_dir().resolve() / 'agent-stations'
-    others = sorted(path.stem[len('state-'):] for path in state_dir.glob('state-*.json') if path.stem != f'state-{me}')
-    check('no other station reads this clone-wide station', source != 'local' or not others,
-          f'stations {", ".join(others)} also watch from this clone, and every worktree here reads `{me}`: give each '
-          f'agent `join --worktree` or $STATION_MAIL_STATION' if others else 'only this station watches here',
-          required=False)
+    if source == 'local' and me:
+        # A clone-wide station is read by every worktree and agent in this clone. Two signals that
+        # another agent shares it: another station's cursor here, or mail sent as this station by
+        # more than one agent (one of them probably inherited the station by mistake).
+        state_dir = transport.common_dir().resolve() / 'agent-stations'
+        others = sorted(path.stem[len('state-'):] for path in state_dir.glob('state-*.json')
+                        if path.stem != f'state-{me}')
+        agents = recent_agents(transport, me, transport.ref()) if tip else set()
+        mine = os.environ.get('STATION_MAIL_AGENT')
+        if mine:
+            agents = agents | {mine}  # this session is about to send as this station too
+        mixed = sorted(agents) if len(agents) > 1 else []
+        problems = []
+        if others:
+            problems.append(f'stations {", ".join(others)} also watch from this clone')
+        if mixed:
+            problems.append(f'agents {", ".join(mixed)} all send as `{me}`')
+        fix = (f'; every worktree here reads `{me}` from the clone: give each agent `join --worktree` or '
+               f'$STATION_MAIL_STATION, then `git config --local --unset stations.station`')
+        check('station is not shared clone-wide', not problems,
+              '; '.join(problems) + fix if problems else 'only this station and agent use this clone',
+              required=False)
     if config and me:
         check('station is listed in stations.json', me in config['stations'], ', '.join(config['stations']))
     shapes = {'STATION_MAIL_PERSON': lambda v: identity(v, 'person'),
